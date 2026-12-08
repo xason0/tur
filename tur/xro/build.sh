@@ -3,9 +3,9 @@ TERMUX_PKG_DESCRIPTION="Xro 8.6 autonomous AI coding agent CLI by ULTRAXAS"
 TERMUX_PKG_LICENSE="Apache-2.0"
 TERMUX_PKG_LICENSE_FILE="LICENSE, NOTICE"
 TERMUX_PKG_MAINTAINER="ULTRAXAS <contact@ultraxas.com>"
-TERMUX_PKG_VERSION="3.0.1"
+TERMUX_PKG_VERSION="3.0.3"
 TERMUX_PKG_SRCURL="https://github.com/ULTRAXAS/xro/archive/refs/tags/v${TERMUX_PKG_VERSION}.tar.gz"
-TERMUX_PKG_SHA256=2b6217311863d822091f5bdeff5f78a3737d7a46b2753972bb9f77d97b06f9a4
+TERMUX_PKG_SHA256=REPLACE_AFTER_v3.0.3_TAG_IS_PUSHED
 TERMUX_PKG_DEPENDS="bun, opentui"
 TERMUX_PKG_EXCLUDED_ARCHES="arm, i686"
 TERMUX_PKG_BUILD_IN_SRC=true
@@ -28,17 +28,15 @@ termux_step_make() {
 	bun --production -F './sdk/packages/*' build
 	bun -F @cline/cline-hub build:webview
 
-	# Point the OpenTUI native library resolver to the bionic-built
-	# libopentui.so provided by the opentui package in $TERMUX_PREFIX/lib.
-	local _opentui_js
-	_opentui_js="$(grep -l 'async function resolveNativePackage' \
-		node_modules/.bun/@opentui+core@*/node_modules/@opentui/core/index-*.js)"
-	[[ -n "$_opentui_js" ]] || termux_error_exit "OpenTUI native resolver not found"
-	sed -i \
-		-e 's#if (process.platform === "linux") {#if (process.platform === "android") { return { default: (process.env.PREFIX || "'"${TERMUX_PREFIX}"'") + "/lib/libopentui.so" }; }\n  if (process.platform === "linux") {#' \
-		"$_opentui_js"
-	grep -q 'libopentui\.so' "$_opentui_js" ||
-		termux_error_exit "Failed to patch OpenTUI native resolver"
+	# @opentui/core's native resolver is patched in source (bun's
+	# "@opentui/core@0.4.3" patchedDependencies entry, patches/@opentui%2Fcore@0.4.3.patch)
+	# to load the bionic-built libopentui.so from the `opentui` package when
+	# process.platform === "android", instead of its musl/glibc prebuilts.
+	# `bun install` above already applied that patch, so the installed
+	# node_modules/@opentui/core bundle is already fixed for Termux.
+	grep -q 'process.platform === "android"' \
+		node_modules/.bun/@opentui+core@*/node_modules/@opentui/core/index-*.js ||
+		termux_error_exit "@opentui/core@0.4.3 bun patch was not applied (android branch missing from resolver)"
 
 	local -a _bun_args=(
 		--target=bun
@@ -75,6 +73,15 @@ termux_step_make_install() {
 
 	cat > "$TERMUX_PREFIX/bin/xro" <<-EOF
 		#!${TERMUX_PREFIX}/bin/sh
+		# Termux sets no locale by default, which makes UTF-8 box-drawing
+		# glyphs (logo, prompt arrow, icons, em dash) render as mojibake.
+		case "\$LC_ALL\$LC_CTYPE\$LANG" in
+		*UTF-8*|*utf8*) ;;
+		*)
+			export LANG=en_US.UTF-8
+			export LC_ALL=en_US.UTF-8
+			;;
+		esac
 		exec bun "${TERMUX_PREFIX}/lib/xro/index.js" "\$@"
 	EOF
 	chmod 755 "$TERMUX_PREFIX/bin/xro"
